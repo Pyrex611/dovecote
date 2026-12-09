@@ -122,14 +122,17 @@ class PostgresClubRepository:
 
     def initialize(self) -> None:
         migration_sql = MIGRATION_PATH.read_text(encoding="utf-8")
+        statements = [stmt.strip() for stmt in migration_sql.split(";") if stmt.strip()]
         last_exc: Exception | None = None
         for attempt in range(15):
             try:
-                self._pool.open(wait=True, timeout=5.0)
+                if self._pool.closed:
+                    self._pool.open(wait=True, timeout=5.0)
                 with self._pool.connection() as conn:
                     with conn.transaction():
                         conn.execute("SELECT pg_advisory_xact_lock(7482910)")
-                        conn.execute(migration_sql)
+                        for stmt in statements:
+                            conn.execute(stmt)
                 return
             except Exception as exc:
                 last_exc = exc

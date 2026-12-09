@@ -1,0 +1,88 @@
+name: CI & Docker Compose Verification
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  local-python-suite:
+    name: Python Unit, Integration & Restart Persistence
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r app/requirements.txt -r simulator/requirements.txt
+
+      - name: Run unit & integration tests
+        run: pytest
+
+      - name: Run local restart persistence check
+        run: python scripts/verify_local_persistence.py
+
+  docker-compose-verify:
+    name: Docker Compose E2E (${{ matrix.arch }})
+    needs: local-python-suite
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify host architecture & Docker Compose
+        run: |
+          uname -m
+          docker compose version
+
+      - name: Build and start full Compose stack (db + app + simulator)
+        run: docker compose up --build -d
+
+      - name: Wait for app healthcheck
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8000/health; then
+              echo ""
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
+      - name: Run pytest inside app container
+        run: docker compose exec -T app pytest
+
+      - name: Verify E2E scenarios + down/up persistence against PostgreSQL 16
+        run: bash scripts/verify_persistence.sh http://localhost:8000
+
+      - name: Inspect simulator & analytics endpoints
+        run: |
+          curl -sf http://localhost:8000/races
+          echo ""
+          curl -sf http://localhost:8000/analytics/integrity
+          echo ""
+          curl -sf http://localhost:8000/analytics/reliability
+          echo ""
+          docker compose logs --tail=30 simulator
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Tear down Compose stack
+        if: always()
+        run: docker compose down -v
