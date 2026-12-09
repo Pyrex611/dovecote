@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Carrier Pigeon Club — Season Timing &amp; Integrity</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 2rem auto; max-width: 1080px; padding: 0 1rem; color: #1f2937; background: #f9fafb; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #e5e7eb; padding-bottom: 0.75rem; margin-bottom: 1.5rem; }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .badge { padding: 0.25rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; background: #d1fae5; color: #065f46; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem; }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 1rem 1.25rem; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-top: 0.5rem; }
+    th, td { text-align: left; padding: 0.45rem 0.4rem; border-bottom: 1px solid #f3f4f6; }
+    th { color: #6b7280; font-weight: 600; }
+    .alert-CRITICAL { color: #991b1b; background: #fee2e2; padding: 0.15rem 0.4rem; border-radius: 4px; font-size: 0.75rem; font-weight: 700; }
+    .alert-WARNING { color: #92400e; background: #fef3c7; padding: 0.15rem 0.4rem; border-radius: 4px; font-size: 0.75rem; font-weight: 700; }
+    select, button { padding: 0.4rem 0.6rem; font-size: 0.9rem; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; }
+    button { cursor: pointer; background: #111827; color: #fff; border-color: #111827; }
+    .muted { color: #6b7280; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Carrier Pigeon Club — Season Console</h1>
+      <span class="muted">Offline Club Scoring, Clock Calibration &amp; Integrity Audit · <a href="/docs">OpenAPI Docs</a></span>
+    </div>
+    <div>
+      <span id="healthBadge" class="badge">Checking...</span>
+      <button onclick="refreshAll()">Refresh</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Race Leaderboard</h2>
+      <label for="raceSelect">Race:</label>
+      <select id="raceSelect" onchange="loadSelectedRace()"></select>
+      <table>
+        <thead><tr><th>#</th><th>Ring</th><th>Speed (m/min)</th></tr></thead>
+        <tbody id="raceResultsBody"><tr><td colspan="3" class="muted">Loading...</td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Clock &amp; Cheating Integrity Alerts</h2>
+      <table>
+        <thead><tr><th>Severity</th><th>Code</th><th>Details</th></tr></thead>
+        <tbody id="integrityBody"><tr><td colspan="3" class="muted">Loading...</td></tr></tbody>
+      </table>
+    </section>
+  </div>
+
+  <section class="card" style="margin-top: 1.25rem;">
+    <h2>Season Bird Reliability &amp; Loss Tracking</h2>
+    <table>
+      <thead>
+        <tr><th>Canonical Bird</th><th>Known Rings</th><th>Entered</th><th>Finished</th><th>Lost</th><th>Rate</th><th>Best (m/min)</th></tr>
+      </thead>
+      <tbody id="reliabilityBody"><tr><td colspan="7" class="muted">Loading...</td></tr></tbody>
+    </table>
+  </section>
+
+  <script>
+    async function refreshAll() {
+      try {
+        const h = await fetch('/health').then(r => r.json());
+        document.getElementById('healthBadge').textContent = `OK (${h.database})`;
+      } catch {
+        document.getElementById('healthBadge').textContent = 'UNAVAILABLE';
+      }
+
+      const races = await fetch('/races').then(r => r.json());
+      const select = document.getElementById('raceSelect');
+      const prev = select.value;
+      select.innerHTML = '';
+      for (const race of races) {
+        const opt = document.createElement('option');
+        opt.value = race.race_id;
+        opt.textContent = `${race.race_id} (${race.entry_count} birds)`;
+        select.appendChild(opt);
+      }
+      if (prev && races.some(r => r.race_id === prev)) select.value = prev;
+      await loadSelectedRace();
+
+      const alerts = await fetch('/analytics/integrity').then(r => r.json());
+      const ab = document.getElementById('integrityBody');
+      ab.innerHTML = alerts.length === 0
+        ? '<tr><td colspan="3" class="muted">No integrity anomalies detected.</td></tr>'
+        : alerts.map(a => `<tr><td><span class="alert-${a.severity}">${a.severity}</span></td><td><code>${a.code}</code></td><td>${a.message}</td></tr>`).join('');
+
+      const rel = await fetch('/analytics/reliability').then(r => r.json());
+      const rb = document.getElementById('reliabilityBody');
+      rb.innerHTML = rel.length === 0
+        ? '<tr><td colspan="7" class="muted">No season entries recorded yet.</td></tr>'
+        : rel.map(b => `<tr><td><code>${b.canonical_ring}</code></td><td>${b.known_rings.join(', ')}</td><td>${b.races_entered}</td><td>${b.races_finished}</td><td>${b.races_lost}</td><td>${(b.completion_rate * 100).toFixed(1)}%</td><td>${b.best_speed_m_per_min ?? '-'}</td></tr>`).join('');
+    }
+
+    async function loadSelectedRace() {
+      const raceId = document.getElementById('raceSelect').value;
+      const tbody = document.getElementById('raceResultsBody');
+      if (!raceId) {
+        tbody.innerHTML = '<tr><td colspan="3" class="muted">No races yet.</td></tr>';
+        return;
+      }
+      const rows = await fetch(`/races/${encodeURIComponent(raceId)}/results`).then(r => r.json());
+      tbody.innerHTML = rows.length === 0
+        ? '<tr><td colspan="3" class="muted">No qualified arrivals yet.</td></tr>'
+        : rows.map((r, i) => `<tr><td>${i + 1}</td><td><code>${r.ring}</code></td><td>${r.speed_m_per_min.toFixed(2)}</td></tr>`).join('');
+    }
+
+    refreshAll();
+    setInterval(refreshAll, 5000);
+  </script>
+</body>
+</html>
