@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pigeon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pigeon}
+      POSTGRES_DB: ${POSTGRES_DB:-pigeon_club}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pigeon} -d ${POSTGRES_DB:-pigeon_club}"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pigeon}:${POSTGRES_PASSWORD:-pigeon}@db:5432/${POSTGRES_DB:-pigeon_club}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SPEED_ANOMALY_THRESHOLD_M_PER_MIN: ${SPEED_ANOMALY_THRESHOLD_M_PER_MIN:-2200.0}
+      CLOCK_CHECK_TOLERANCE_SECONDS: ${CLOCK_CHECK_TOLERANCE_SECONDS:-2.0}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  simulator:
+    build:
+      context: .
+      dockerfile: simulator/Dockerfile
+    environment:
+      APP_URL: http://app:8000
+      SIM_INTERVAL_SECONDS: ${SIM_INTERVAL_SECONDS:-15.0}
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
